@@ -1,11 +1,14 @@
 """Genome-wide CNA comparison per sample: the data, then each method's copy-number profile on the same axis.
-  depth   : 500 kb logR bins (work/cnv/<s>.bins.tsv, the depth the joint fit uses); ichorCNA segment logR (orange)
-            (red) and the joint fit's (cbs_union) predicted segment logR (blue)
+  depth   : 500 kb logR bins (work/cnv/<s>.bins.tsv, the depth the joint fit uses); ichorCNA segment logR (red) and
+            the joint fit's (cbs_union) predicted segment logR (blue). Shifted so that 0 = 2 copies under the cbs_union
+            fit (measured logR is relative to the sample's average copy number, i.e. its ploidy)
   alleles : phased BAF per bin (faint; haplotype orientation flips at phase switches, so dots sit at both b and 1 - b),
             segment allelic imbalance 0.5 +/- theta_hat from the allele HMM (orange) and the cbs_union prediction (blue);
             y 0.25-0.75, widened to 0-1 when a predicted allele fraction falls outside
   CN      : ichorCNA (total copy number; it has no allele information), then joint fit in ascat / arms / cbs_union
             mode: total CN (black) and minor-allele CN (red); subclonal states drawn at their effective copy number.
+            Behind them (grey band): each segment's measured depth read as copy number under that row's own TF and
+            ploidy, so a refit with another ploidy shows where the data sit on its scale.
             Background shading = passing calls by copy change (gain orange / loss blue); copy-neutral LOH teal. LOH from a
             deletion is shaded as a loss - the minor-allele line at 0 shows the LOH. ichorCNA shading = its own calls.
 Two figures per sample:
@@ -32,6 +35,7 @@ LABEL = {"ascat": "ASPCF segments", "arms": "chromosome arms", "cbs_union": "cbs
          "cbs_union_ichorploidy": "cbs_union, ploidy held at the depth HMM's", "cbs_union_user": "cbs_union, your values"}
 CALL = {"gain": LINE["orange"], "loss": LINE["blue"], "CN-LOH": LINE["teal"]}
 ICHOR, JOINT, HMM, MINOR = LINE["red"], LINE["blue"], LINE["orange"], LINE["red"]
+DEPTH_CN = "#9aa3b2"                                     # measured depth read as copy number by each fit (CN rows)
 FAI = RES / "hg38.fa.fai"
 if not FAI.exists() and os.environ.get("REF"):            # cluster runs: the reference index sits next to $REF
     FAI = Path(os.environ["REF"] + ".fai")
@@ -73,6 +77,16 @@ def call_type(r, tot, mnr, base_tot):
     return "CN-LOH" if mnr < 0.05 else None
 
 
+def depth_shift(rho, psi):
+    """logR of a 2-copy segment is -log2((2(1 - rho) + rho psi) / 2): adding this puts 2 copies at 0."""
+    return float(np.log2((2 * (1 - rho) + rho * psi) / 2))
+
+
+def depth_as_cn(r, rho, psi):
+    """Total copy number a fit (rho, psi) reads from a segment's measured logR r (inverse of the depth model)."""
+    return (np.power(2.0, np.asarray(r, float)) * (2 * (1 - rho) + rho * psi) - 2 * (1 - rho)) / rho
+
+
 def frame(ax, ylab):
     style_bw(ax)
     for c in CHR[1:]:
@@ -96,18 +110,26 @@ def draw(s, bins, iseg, itf, ipl, J, compact):
     fig, ax = plt.subplots(n, 1, figsize=figsize, facecolor="white", sharex=True,
                            gridspec_kw=dict(height_ratios=ratios, hspace=0.42))
     # ---- depth ----
-    a = ax[0]; frame(a, "logR")
-    a.scatter(X(bins.chrom, bins.pos), bins.logR, s=4, color=BW_DOTS, alpha=0.4, lw=0, rasterized=True)
-    if iseg is not None:
-        steps(a, iseg, iseg["seg.median.logR"], color=ICHOR, lw=2)
+    # logR is measured against the sample's average copy number (ploidy psi); shift it so that 0 = 2 copies under the
+    # cbs_union fit: + log2((2(1 - rho) + rho psi) / 2). Without a cbs_union fit the data are shown as measured.
+    a = ax[0]
+    shift, zero = 0.0, "sample average"
     if "cbs_union" in J:
         seg, sm = J["cbs_union"]; rho, psi = sm.joint_TF, sm.joint_ploidy
+        shift, zero = depth_shift(rho, psi), "2 copies (cbs_union fit)"
+    frame(a, "logR (0 = 2 copies)" if shift else "logR")
+    y = bins.logR + shift
+    a.scatter(X(bins.chrom, bins.pos), y, s=4, color=BW_DOTS, alpha=0.4, lw=0, rasterized=True)
+    if iseg is not None:
+        steps(a, iseg, iseg["seg.median.logR"] + shift, color=ICHOR, lw=2)
+    if "cbs_union" in J:
         tot, mnr = effective(seg)
-        pred = np.log2((2 * (1 - rho) + rho * tot) / (2 * (1 - rho) + rho * psi))
-        steps(a, seg, pred, color=JOINT, lw=1.6)
-    a.set_ylim(-1.2, 1.2); a.axhline(0, color="black", lw=0.6, ls=(0, (2, 2)), zorder=0)
-    a.set_title("depth: 500 kb bins (grey) · depth HMM segments (red) · joint fit cbs_union prediction (blue)",
-                fontsize=9, color="black", loc="left")
+        steps(a, seg, np.log2((2 * (1 - rho) + rho * tot) / 2), color=JOINT, lw=1.6)
+    q = y.dropna().quantile([0.005, 0.995])
+    a.set_ylim(max(-2.5, min(-1.2, q.iloc[0] - 0.1)), min(2.5, max(1.2, q.iloc[1] + 0.1)))
+    a.axhline(0, color="black", lw=0.6, ls=(0, (2, 2)), zorder=0)
+    a.set_title(f"depth: 500 kb bins (grey) · depth HMM segments (red) · joint fit cbs_union prediction (blue) · "
+                f"0 = {zero}", fontsize=9, color="black", loc="left")
     # ---- alleles ----
     a = ax[1]; frame(a, "BAF")
     ok = bins.baf.notna()
@@ -147,6 +169,9 @@ def draw(s, bins, iseg, itf, ipl, J, compact):
             t = call_type(r, t_, m_, bt)
             if t:
                 a.axvspan(OFF[r.chrom] + r.start, OFF[r.chrom] + r.end, color=CALL[t], alpha=0.18, lw=0)
+        if str(sm.tumor_detected) == "True" and sm.joint_TF >= 0.05:   # this fit's reading of the measured depth
+            steps(a, seg, np.clip(depth_as_cn(seg.r_obs, sm.joint_TF, sm.joint_ploidy), -0.2, 6.2),
+                  color=DEPTH_CN, lw=4.5, alpha=0.55)
         steps(a, seg, np.clip(tot, 0, 6) + 0.06, color="black", lw=1.8)
         steps(a, seg, np.clip(mnr, 0, 6) - 0.06, color=MINOR, lw=1.6)
         a.set_ylim(-0.3, 6.3); a.set_yticks([0, 2, 4, 6])
@@ -159,7 +184,8 @@ def draw(s, bins, iseg, itf, ipl, J, compact):
                 if det else f"joint fit [{LABEL.get(m, m)}] · tumor NOT detected (score {sm.tumor_llr:.1f})")
         a.set_title(head, fontsize=9, color="black", loc="left")
     ax[-1].set_xticks([OFF[c] + fai[c] / 2 for c in CHR]); ax[-1].set_xticklabels([c[3:] for c in CHR], fontsize=8)
-    handles = [Line2D([], [], color="black", lw=1.8, label="total CN"), Line2D([], [], color=MINOR, lw=1.6, label="minor-allele CN")]
+    handles = [Line2D([], [], color="black", lw=1.8, label="total CN"), Line2D([], [], color=MINOR, lw=1.6, label="minor-allele CN"),
+               Line2D([], [], color=DEPTH_CN, lw=4.5, alpha=0.55, label="measured depth as CN (each fit)")]
     handles += [Patch(color=v, alpha=0.35, label="copy-neutral LOH" if k == "CN-LOH" else k) for k, v in CALL.items()]
     fig.legend(handles=handles, loc="upper right", ncol=5, frameon=False, fontsize=8.5, labelcolor="black",
                bbox_to_anchor=(0.99, 0.995))
