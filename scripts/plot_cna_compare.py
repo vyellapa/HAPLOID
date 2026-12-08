@@ -1,7 +1,7 @@
 """Genome-wide CNA comparison per sample: the data, then each method's copy-number profile on the same axis.
   depth   : 500 kb logR bins (work/cnv/<s>.bins.tsv, the depth the joint fit uses); ichorCNA segment logR (red) and
             the joint fit's (cbs_union) predicted segment logR (blue). Shifted so that 0 = 2 copies under the cbs_union
-            fit (measured logR is relative to the sample's average copy number, i.e. its ploidy). When a tumor is
+            fit, using the ploidy its depth term was fitted with (joint_psi), not the reported segment-weighted ploidy. When a tumor is
             detected, dotted guides mark each integer copy number of that fit (right-hand axis) and the y-range spans
             copy numbers 1-6, so the panel reads like the cbs_union CN row whatever the TF
   alleles : phased BAF per bin (faint; haplotype orientation flips at phase switches, so dots sit at both b and 1 - b),
@@ -84,6 +84,25 @@ def depth_shift(rho, psi):
     return float(np.log2((2 * (1 - rho) + rho * psi) / 2))
 
 
+def depth_psi(seg, sm):
+    """The ploidy the fit's depth term used (its grid psi): measured logR 0 sits at this average copy number. The
+    reported joint_ploidy is the size-weighted mean of the fitted copy numbers and can differ from it by 0.2-0.5,
+    which would put 2 copies off 0. Summaries written before joint_psi existed: estimated from the segments, as the
+    size-weighted median of the psi each segment's logR and copy number imply."""
+    v = pd.to_numeric(sm.get("joint_psi", np.nan), errors="coerce")
+    if np.isfinite(v):
+        return float(v)
+    rho = float(sm.joint_TF)
+    tot, _ = effective(seg)
+    ok = np.isfinite(seg.r_obs.to_numpy(float)) & np.isfinite(np.asarray(tot, float))
+    if rho < 0.05 or ok.sum() == 0:
+        return float(sm.joint_ploidy)
+    r, n, w = seg.r_obs.to_numpy(float)[ok], np.asarray(tot, float)[ok], seg.mb.to_numpy(float)[ok]
+    p = (np.power(2.0, -r) * (2 * (1 - rho) + rho * n) - 2 * (1 - rho)) / rho
+    o = np.argsort(p); c = np.cumsum(w[o])
+    return float(p[o][np.searchsorted(c, c[-1] / 2)])
+
+
 def depth_as_cn(r, rho, psi):
     """Total copy number a fit (rho, psi) reads from a segment's measured logR r (inverse of the depth model)."""
     return (np.power(2.0, np.asarray(r, float)) * (2 * (1 - rho) + rho * psi) - 2 * (1 - rho)) / rho
@@ -117,7 +136,7 @@ def draw(s, bins, iseg, itf, ipl, J, compact):
     a = ax[0]
     shift, zero = 0.0, "sample average"
     if "cbs_union" in J:
-        seg, sm = J["cbs_union"]; rho, psi = sm.joint_TF, sm.joint_ploidy
+        seg, sm = J["cbs_union"]; rho, psi = sm.joint_TF, depth_psi(seg, sm)
         shift, zero = depth_shift(rho, psi), "2 copies (cbs_union fit)"
     frame(a, "logR (0 = 2 copies)" if shift else "logR")
     y = bins.logR + shift
@@ -189,7 +208,7 @@ def draw(s, bins, iseg, itf, ipl, J, compact):
             if t:
                 a.axvspan(OFF[r.chrom] + r.start, OFF[r.chrom] + r.end, color=CALL[t], alpha=0.18, lw=0)
         if str(sm.tumor_detected) == "True" and sm.joint_TF >= 0.05:   # this fit's reading of the measured depth
-            steps(a, seg, np.clip(depth_as_cn(seg.r_obs, sm.joint_TF, sm.joint_ploidy), -0.2, 6.2),
+            steps(a, seg, np.clip(depth_as_cn(seg.r_obs, sm.joint_TF, depth_psi(seg, sm)), -0.2, 6.2),
                   color=DEPTH_CN, lw=4.5, alpha=0.55)
         steps(a, seg, np.clip(tot, 0, 6) + 0.06, color="black", lw=1.8)
         steps(a, seg, np.clip(mnr, 0, 6) - 0.06, color=MINOR, lw=1.6)

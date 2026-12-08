@@ -467,7 +467,7 @@ for smp in sys.argv[1:] or sys.exit("usage: joint_fit.py <samples...>"):
     ctdna = round(float(rho * ploidy / (rho * ploidy + 2 * (1 - rho))), 3)
     row = dict(sample=smp, tumor_llr=round(tumor_llr, 1), tumor_detected=bool(detected),
                TF_report=rho if detected else "not_detected", ctDNA_fraction=ctdna,
-               ctDNA_report=ctdna if detected else "not_detected", ichor_TF=tf_i, ichor_ploidy=pl_i, joint_TF=rho, joint_ploidy=round(ploidy, 2),
+               ctDNA_report=ctdna if detected else "not_detected", ichor_TF=tf_i, ichor_ploidy=pl_i, joint_TF=rho, joint_ploidy=round(ploidy, 2), joint_psi=float(psi),
                dLL_ichor=dll_i, dLL_other_ploidy=round(float(best_alt), 1), ambiguous=bool(best_alt > -10),
                loh_mb=round(float(loh.mb.sum()), 1),
                cnloh_mb=round(float(loh[loh.nA == int(round(ploidy))].mb.sum()), 1),   # copy-neutral vs sample ploidy
