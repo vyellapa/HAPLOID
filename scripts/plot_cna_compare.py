@@ -1,7 +1,9 @@
 """Genome-wide CNA comparison per sample: the data, then each method's copy-number profile on the same axis.
   depth   : 500 kb logR bins (work/cnv/<s>.bins.tsv, the depth the joint fit uses); ichorCNA segment logR (red) and
             the joint fit's (cbs_union) predicted segment logR (blue). Shifted so that 0 = 2 copies under the cbs_union
-            fit (measured logR is relative to the sample's average copy number, i.e. its ploidy)
+            fit (measured logR is relative to the sample's average copy number, i.e. its ploidy). When a tumor is
+            detected, dotted guides mark each integer copy number of that fit (right-hand axis) and the y-range spans
+            copy numbers 1-6, so the panel reads like the cbs_union CN row whatever the TF
   alleles : phased BAF per bin (faint; haplotype orientation flips at phase switches, so dots sit at both b and 1 - b),
             segment allelic imbalance 0.5 +/- theta_hat from the allele HMM (orange) and the cbs_union prediction (blue);
             y 0.25-0.75, widened to 0-1 when a predicted allele fraction falls outside
@@ -126,7 +128,24 @@ def draw(s, bins, iseg, itf, ipl, J, compact):
         tot, mnr = effective(seg)
         steps(a, seg, np.log2((2 * (1 - rho) + rho * tot) / 2), color=JOINT, lw=1.6)
     q = y.dropna().quantile([0.005, 0.995])
-    a.set_ylim(max(-2.5, min(-1.2, q.iloc[0] - 0.1)), min(2.5, max(1.2, q.iloc[1] + 0.1)))
+    if "cbs_union" in J and str(sm.tumor_detected) == "True" and rho >= 0.05:
+        # read the panel in the fit's copy numbers: dotted guide at each integer CN, labelled on the right axis, and
+        # the y-range spans CN 1-6, wider where the data go (so a low-TF sample's small logR steps fill the panel like
+        # its CN row does)
+        cn_y = {n: float(np.log2((2 * (1 - rho) + rho * n) / 2)) for n in range(0, 9)}
+        lo = max(-2.5, cn_y[0] - 0.05, min(cn_y[1] - 0.1, q.iloc[0] - 0.05))
+        hi = min(2.5, max(cn_y[6] + 0.05, q.iloc[1] + 0.05))
+        a.set_ylim(lo, hi)
+        ticks = [n for n, v in cn_y.items() if lo <= v <= hi]
+        for n in ticks:
+            if n != 2:
+                a.axhline(cn_y[n], color=DEPTH_CN, lw=0.6, ls=(0, (1, 3)), zorder=0)
+        r_ax = a.twinx(); r_ax.set_ylim(lo, hi)
+        r_ax.set_yticks([cn_y[n] for n in ticks]); r_ax.set_yticklabels([str(n) for n in ticks], fontsize=8)
+        r_ax.set_ylabel("copy number (cbs_union fit)", fontsize=8.5, color="black")
+        r_ax.tick_params(colors="black", length=2)
+    else:
+        a.set_ylim(max(-2.5, min(-1.2, q.iloc[0] - 0.1)), min(2.5, max(1.2, q.iloc[1] + 0.1)))
     a.axhline(0, color="black", lw=0.6, ls=(0, (2, 2)), zorder=0)
     a.set_title(f"depth: 500 kb bins (grey) · depth HMM segments (red) · joint fit cbs_union prediction (blue) · "
                 f"0 = {zero}", fontsize=9, color="black", loc="left")
