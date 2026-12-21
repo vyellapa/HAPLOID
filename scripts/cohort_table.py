@@ -67,7 +67,7 @@ def qc(s):
 def fit_flag(seg, det):
     if not det:
         return ""
-    st = seg.assign(k=seg.nA.astype(str) + ":" + seg.nB.astype(str) + seg.sub_to.fillna("").astype(str)).groupby("k").mb.sum()
+    st = seg.assign(k=seg.nA.astype(str) + ":" + seg.nB.astype(str) + seg.sub_to.astype(object).fillna("").astype(str)).groupby("k").mb.sum()
     return "uniform_imbalance" if st.max() > 0.9 * st.sum() and st.idxmax() not in ("1:1", "2:2") else ""
 
 
@@ -98,7 +98,7 @@ for s, a in arms.iterrows():
         else cbs.loc[s] if use == "cbs_union" else a
     fit = src if use == "cbs_union" else a                # the fit TF, ploidy and interval are reported from
     ok = seg[seg.call_pass.astype(str) == "True"] if det else seg.iloc[0:0]
-    sub = ok.sub_to.fillna("").astype(str)                # LOH also when both subclonal states lack the B allele
+    sub = ok.sub_to.astype(object).fillna("").astype(str)  # LOH also when both subclonal states lack the B allele
     loh = ok[(ok.nB == 0) & sub.map(lambda u: u == "" or u.split("@")[0].split(":")[1] == "0").astype(bool)]
     flag = fit_flag(pd.read_csv(J / f"arms/{s}.joint_segments.tsv", sep="\t"), det)
     rows.append(dict(sample=s, tumor_detected=det, fit_flag=flag, tumor_llr=a.tumor_llr,
